@@ -1,4 +1,4 @@
-<img align="right" src="assets/icon.svg" width="64" alt="">
+<img align="right" src="assets/icon.png" width="64" alt="">
 
 # sweetbar
 
