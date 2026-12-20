@@ -128,11 +128,19 @@ build_row(struct row *r, enum zone zone, struct output *out, const char *columns
 		enum module m = layout[zone][i];
 		switch (m) {
 		case Menu: add(r, m, cfg.title, 0, false); break;
-		case Spaces:
-			wl_list_for_each(s, &spaces, link)
-				if (out && out->group && s->group == out->group && !s->hidden)
+		case Spaces: {
+			/* Every other module occurs at most once across all zones. */
+			int remaining = MaxItems - (Modules - 1);
+			wl_list_for_each(s, &spaces, link) {
+				if (!remaining)
+					break;
+				if (out && out->group && s->group == out->group && !s->hidden && *s->name) {
 					add(r, m, s->name, s->id, s->active);
+					--remaining;
+				}
+			}
 			break;
+		}
 		case Columns: add(r, m, columns, 0, false); break;
 		case Network: add(r, m, status.network, 0, status.offline); break;
 		case Battery: add(r, m, status.battery, 0, status.low); break;

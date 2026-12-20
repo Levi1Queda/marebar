@@ -462,18 +462,18 @@ run(int signals)
 {
 	struct stream columns = { .fd = -1 }, input = { .fd = cfg.stdin_status ? 0 : -1 };
 	bool clean = false;
-	const char *fifo = getenv("SWEETWL_COLUMNS");
-	if (fifo && enabled(Columns)) {
-		columns.fd = open(fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-		if (columns.fd < 0)
-			perror("sweetbar: SWEETWL_COLUMNS");
-	}
+	const char *fifo = enabled(Columns) ? getenv("SWEETWL_COLUMNS") : NULL;
+	time_t retry = 0;
 	time_t next = 0;
 	bool monitor = enabled(Network) || enabled(Battery);
 	for (;;) {
 		struct bar *b;
 		time_t now = time(NULL);
 		bool dirty = update_clock(now);
+		if (fifo && *fifo && columns.fd < 0 && (now >= retry || retry - now > 1)) {
+			columns.fd = open(fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+			retry = now + 1;
+		}
 		if (monitor && (now >= next || next - now > cfg.interval)) {
 			dirty |= update_system();
 			next = now + cfg.interval;
@@ -500,6 +500,8 @@ run(int signals)
 		int timeout = enabled(Clock) ? cfg.tick - now % cfg.tick : -1;
 		if (monitor && (timeout < 0 || next - now < timeout))
 			timeout = next - now;
+		if (fifo && *fifo && columns.fd < 0 && (timeout < 0 || timeout > 1))
+			timeout = 1;
 		if (poll(fds, LEN(fds), timeout < 0 ? -1 : timeout * 1000) < 0) {
 			if (errno == EINTR)
 				continue;
@@ -548,10 +550,13 @@ main(int argc, char **argv)
 {
 	static const struct wl_registry_listener listener = { .global = global, .global_remove = remove_global };
 	int c;
-	while ((c = getopt(argc, argv, "htbnsH:m:g:f:B:F:A:l:c:r:L:T:")) != -1) {
+	while ((c = getopt(argc, argv, "hvtbnsH:m:g:f:B:F:A:l:c:r:L:T:")) != -1) {
 		switch (c) {
+		case 'v':
+			puts("sweetbar " VERSION);
+			return 0;
 		case 'h':
-			puts("sweetbar [-t|-b] [-n] [-s] [-H height] [-m margin] [-g gap]\n"
+			puts("sweetbar [-h|-v] [-t|-b] [-n] [-s] [-H height] [-m margin] [-g gap]\n"
 			     "         [-f font] [-B RRGGBB] [-F RRGGBB] [-A RRGGBB]\n"
 			     "         [-l left] [-c center] [-r right] [-L label] [-T format]\n"
 			     "Modules: menu,areas,colunas,status,rede,bateria,relogio\n"

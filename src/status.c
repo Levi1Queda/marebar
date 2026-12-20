@@ -93,6 +93,10 @@ read_stream(struct stream *s, enum source source)
 	if (n <= 0) {
 		close(s->fd);
 		s->fd = -1;
+		if (source == ColumnsPipe) {
+			s->used = 0;
+			return false;
+		}
 		return s->used && line(s, source);
 	}
 	for (ssize_t i = 0; i < n; ++i) {
