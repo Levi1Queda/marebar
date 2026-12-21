@@ -17,7 +17,7 @@ bool
 parse_layout(void)
 {
 	static const char *names[] = {
-		"menu", "areas", "colunas", "status", "rede", "bateria", "relogio"
+		"menu", "workspaces", "columns", "status", "network", "battery", "clock"
 	};
 	bool seen[Modules] = {0};
 	for (int z = 0; z < Zones; ++z) {
@@ -181,7 +181,7 @@ network(void)
 		    strcmp(value, "up"))
 			continue;
 		snprintf(file, sizeof file, "%s/%s/wireless", path, name);
-		strcpy(status.network, access(file, F_OK) ? "cabo" : "wifi");
+		strcpy(status.network, access(file, F_OK) ? "wired" : "wifi");
 		status.offline = false;
 		break;
 	}
@@ -217,7 +217,7 @@ launch(const char *command)
 	if (cfg.stdin_status && !freopen("/dev/null", "r", stdin))
 		_exit(127);
 	execl("/bin/sh", "sh", "-c", command, (char *)NULL);
-	perror("sweetbar: ação");
+	perror("sweetbar: action");
 	_exit(127);
 }
 

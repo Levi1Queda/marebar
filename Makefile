@@ -50,7 +50,7 @@ check: build/sweetbar
 	./build/sweetbar -h
 	! ./build/sweetbar -H 0
 	./build/sweetbar -s <&- 2>&1 | grep -F -- "-s requires an open standard input"
-	! ./build/sweetbar -r desconhecido
+	! ./build/sweetbar -r unknown
 
 install: build/sweetbar
 	install -Dm755 $< "$(DESTDIR)$(PREFIX)/bin/sweetbar"

@@ -33,7 +33,7 @@ network and battery indicators on the right, run
 
 ```sh
 ./build/sweetbar -b -H 26 -m 8 -g 4 -B 161821 -F d8dee9 -A 405a78 \
-    -l areas -c relogio -r rede,bateria
+    -l workspaces -c clock -r network,battery
 ```
 
 Each list runs from left to right. Use each module once at most. Pass
@@ -56,17 +56,17 @@ left-click command and font, and disable right-click.
 The default click commands use Fuzzel and Foot. Both are optional.
 Run `./build/sweetbar -h` for options or `./build/sweetbar -v` for the version.
 
-Module names are in Portuguese and are case-sensitive.
+Module names are case-sensitive.
 
 | Module | Behavior |
 | --- | --- |
-| `areas` | Lists workspaces for the output via `ext-workspace-v1`. Click to activate. |
+| `workspaces` | Lists workspaces for the output via `ext-workspace-v1`. Click to activate. |
 | `menu` | Shows `.title` (`[]=`). Left-click runs `.menu` and right-click runs `.terminal`. |
-| `colunas` | Shows the focused column and total, such as `2/3`. Scroll to focus a neighbor. Clicks work as on `menu`. |
+| `columns` | Shows the focused column and total, such as `2/3`. Scroll to focus a neighbor. Clicks work as on `menu`. |
 | `status` | Shows the latest line of standard input. Left-click runs `.custom` if set. |
-| `rede` | Reports physical link state as `wifi`, `cabo` (wired) or `offline`. Left-click runs `.network`. |
-| `bateria` | Shows the first battery with a readable capacity. Highlights at or below 25% when not charging. Hidden if unavailable. |
-| `relogio` | Click to toggle between the two time formats in `.clock`. |
+| `network` | Reports physical link state as `wifi`, `wired` or `offline`. Left-click runs `.network`. |
+| `battery` | Shows the first battery with a readable capacity. Highlights at or below 25% when not charging. Hidden if unavailable. |
+| `clock` | Click to toggle between the two time formats in `.clock`. |
 
 ## Geometry
 
