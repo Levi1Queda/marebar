@@ -3,14 +3,17 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <limits.h>
+#ifdef __FreeBSD__
+#include <dev/evdev/input-event-codes.h>
+#else
 #include <linux/input-event-codes.h>
+#endif
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/signalfd.h>
 #include <unistd.h>
 #include <wayland-cursor.h>
 #include "bar.h"
@@ -440,34 +443,54 @@ remove_global(void *data, struct wl_registry *r, uint32_t name)
 	}
 }
 
+/* Wake poll even when stdin is always readable. A full pipe already
+ * guarantees a wakeup, so keep termination independent of pipe space. */
+static volatile sig_atomic_t wake_fd, quit;
+
+static void
+on_signal(int signo)
+{
+	int saved = errno;
+	unsigned char byte = signo;
+	if (signo == SIGINT || signo == SIGTERM)
+		quit = 1;
+	if (write(wake_fd, &byte, 1) < 0 && errno != EAGAIN)
+		quit = 1;
+	errno = saved;
+}
+
 static int
 signal_fd(void)
 {
-	sigset_t mask;
-	sigemptyset(&mask);
-	sigaddset(&mask, SIGUSR1);
-	sigaddset(&mask, SIGHUP);
-	sigaddset(&mask, SIGINT);
-	sigaddset(&mask, SIGTERM);
-	signal(SIGCHLD, SIG_IGN);
-	if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0)
+	int fds[2];
+	const int signals[] = { SIGUSR1, SIGHUP, SIGINT, SIGTERM };
+	struct sigaction action = { .sa_handler = on_signal, .sa_flags = SA_RESTART };
+	sigemptyset(&action.sa_mask);
+	for (size_t i = 0; i < LEN(signals); ++i)
+		sigaddset(&action.sa_mask, signals[i]);
+	if (sigprocmask(SIG_BLOCK, &action.sa_mask, NULL) < 0)
 		fail("failed to block signals");
-	int fd = signalfd(-1, &mask, SFD_CLOEXEC);
-	if (fd < 0)
-		fail("signalfd failed");
-	return fd;
+	if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) < 0)
+		fail("signal pipe failed");
+	wake_fd = fds[1];
+	for (size_t i = 0; i < LEN(signals); ++i)
+		if (sigaction(signals[i], &action, NULL) < 0)
+			fail("sigaction failed");
+	if (sigprocmask(SIG_UNBLOCK, &action.sa_mask, NULL) < 0)
+		fail("failed to unblock signals");
+	signal(SIGCHLD, SIG_IGN);
+	return fds[0];
 }
 
 static bool
 run(int signals)
 {
 	struct stream columns = { .fd = -1 }, input = { .fd = cfg.stdin_status ? 0 : -1 };
-	bool clean = false;
 	const char *fifo = enabled(Columns) ? getenv("MARE_COLUMNS") : NULL;
 	time_t retry = 0;
 	time_t next = 0;
 	bool monitor = enabled(Network) || enabled(Battery);
-	for (;;) {
+	while (!quit) {
 		struct bar *b;
 		time_t now = time(NULL);
 		bool dirty = update_clock(now);
@@ -508,17 +531,16 @@ run(int signals)
 				continue;
 			fail("poll failed");
 		}
+		if (quit)
+			break;
 		if (fds[1].revents) {
-			struct signalfd_siginfo info;
-			if (read(signals, &info, sizeof info) != sizeof info)
-				break;
-			if (info.ssi_signo == SIGUSR1)
-				toggle();
-			else if (info.ssi_signo == SIGHUP)
-				next = 0;
-			else {
-				clean = true;
-				break;
+			unsigned char bytes[64];
+			ssize_t n = read(signals, bytes, sizeof bytes);
+			for (ssize_t i = 0; i < n; ++i) {
+				if (bytes[i] == SIGUSR1)
+					toggle();
+				else if (bytes[i] == SIGHUP)
+					next = 0;
 			}
 		}
 		if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL))
@@ -532,7 +554,7 @@ run(int signals)
 	}
 	if (columns.fd >= 0)
 		close(columns.fd);
-	return clean;
+	return quit != 0;
 }
 
 static int
@@ -679,6 +701,5 @@ main(int argc, char **argv)
 	wl_registry_destroy(registry);
 	wl_display_disconnect(display);
 	font_close();
-	close(signals);
 	return clean ? EXIT_SUCCESS : EXIT_FAILURE;
 }

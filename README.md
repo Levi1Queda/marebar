@@ -12,7 +12,7 @@ The capsule above is part of the [Ondas profile for Maré](https://github.com/Le
 
 ## Build
 
-On Linux, install a C11 compiler, GNU Make, `pkg-config`, `wayland-scanner`,
+On Linux or FreeBSD, install a C11 compiler, GNU Make, `pkg-config`, `wayland-scanner`,
 `wayland-protocols` with `ext-workspace-v1` and the development files for
 `wayland-client`, `wayland-cursor`, `fontconfig` and `freetype2`.
 
@@ -22,6 +22,18 @@ cd marebar
 make
 ./build/marebar
 ```
+
+On FreeBSD, use `gmake` in place of `make` throughout. To install the build
+requirements and run the tests on FreeBSD 15.2, use
+
+```sh
+pkg install gmake pkgconf wayland wayland-protocols fontconfig freetype2
+gmake check
+```
+
+Marebar uses native evdev headers and a nonblocking pipe for signal delivery.
+It does not link directly to `epoll-shim`. FreeBSD's Wayland package may
+pull it in as a dependency.
 
 Run inside a Wayland session with `swc_panel` or `wlr-layer-shell` v3 or later.
 
@@ -77,8 +89,8 @@ Module names are case-sensitive.
 | `menu` | Shows `.title` (`[]=`). Left-click runs `.menu` and right-click runs `.terminal`. |
 | `columns` | Shows the focused column and total, such as `2/3`. Scroll to focus a neighbor. Clicks work as on `menu`. |
 | `status` | Shows the latest line of standard input. Left-click runs `.custom` if set. |
-| `network` | Reports physical link state as `wifi`, `wired` or `offline`. Left-click runs `.network`. |
-| `battery` | Shows the first battery with a readable capacity. Highlights at or below 25% when not charging. Hidden if unavailable. |
+| `network` | Reports link state as `wifi`, `wired` or `offline`. Left-click runs `.network`. |
+| `battery` | Shows the first readable battery on Linux or aggregate ACPI charge on FreeBSD. Highlights at or below 25% when not charging. Hidden if unavailable. |
 | `clock` | Click to toggle between the two time formats in `.clock`. |
 
 ## Geometry
@@ -152,6 +164,10 @@ For a clock that switches to the date on click and wakes once a minute, use
 
 Network and battery readings run only when enabled. Set `.interval`
 to change their 15-second refresh period.
+
+Linux reads network and battery data from sysfs. FreeBSD checks link state
+with `getifaddrs` and reads `hw.acpi.battery.life` and `hw.acpi.battery.state`
+with `sysctlbyname`. No polling subprocesses are needed.
 
 ## Click commands
 

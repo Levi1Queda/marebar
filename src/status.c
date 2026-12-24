@@ -1,5 +1,15 @@
+#ifdef __FreeBSD__
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <dev/acpica/acpiio.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_types.h>
+#else
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
+#endif
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -130,6 +140,50 @@ update_clock(time_t now)
 	return true;
 }
 
+static void
+battery_level(int level, bool charging)
+{
+	status.low = !charging && level <= 25;
+	snprintf(status.battery, sizeof status.battery, "%s %d%%", charging ? "+" : "bat", level);
+}
+
+#ifdef __FreeBSD__
+static void
+battery(void)
+{
+	int level, state;
+	size_t len = sizeof level;
+	if (sysctlbyname("hw.acpi.battery.life", &level, &len, NULL, 0) ||
+	    level < 0 || level > 100)
+		return;
+	len = sizeof state;
+	if (sysctlbyname("hw.acpi.battery.state", &state, &len, NULL, 0) ||
+	    state < 0 || state == ACPI_BATT_STAT_NOT_PRESENT)
+		return;
+	battery_level(level, state & ACPI_BATT_STAT_CHARGING);
+}
+
+static void
+network(void)
+{
+	struct ifaddrs *list;
+	if (getifaddrs(&list))
+		return;
+	for (struct ifaddrs *a = list; a; a = a->ifa_next) {
+		const struct if_data *data = a->ifa_data;
+		if (!a->ifa_addr || a->ifa_addr->sa_family != AF_LINK || !data ||
+		    !(a->ifa_flags & IFF_UP) || data->ifi_link_state != LINK_STATE_UP)
+			continue;
+		bool wifi = data->ifi_type == IFT_IEEE80211 || !strncmp(a->ifa_name, "wlan", 4);
+		if (!wifi && data->ifi_type != IFT_ETHER)
+			continue;
+		strcpy(status.network, wifi ? "wifi" : "wired");
+		status.offline = false;
+		break;
+	}
+	freeifaddrs(list);
+}
+#else
 static bool
 attribute(const char *dir, const char *name, const char *key, char value[64])
 {
@@ -152,8 +206,6 @@ battery(void)
 	DIR *dir = opendir(path);
 	struct dirent *e;
 	char value[64];
-	status.battery[0] = 0;
-	status.low = false;
 	if (!dir)
 		return;
 	while ((e = readdir(dir))) {
@@ -163,8 +215,7 @@ battery(void)
 			continue;
 		int level = atoi(value);
 		bool charging = attribute(path, name, "status", value) && !strcmp(value, "Charging");
-		status.low = !charging && level <= 25;
-		snprintf(status.battery, sizeof status.battery, "%s %d%%", charging ? "+" : "bat", level);
+		battery_level(level, charging);
 		break;
 	}
 	closedir(dir);
@@ -177,8 +228,6 @@ network(void)
 	DIR *dir = opendir(path);
 	struct dirent *e;
 	char value[64], file[PATH_MAX];
-	strcpy(status.network, "offline");
-	status.offline = true;
 	if (!dir)
 		return;
 	while ((e = readdir(dir))) {
@@ -197,14 +246,22 @@ network(void)
 	closedir(dir);
 }
 
+#endif
+
 bool
 update_system(void)
 {
 	struct status old = status;
-	if (enabled(Network))
+	if (enabled(Network)) {
+		strcpy(status.network, "offline");
+		status.offline = true;
 		network();
-	if (enabled(Battery))
+	}
+	if (enabled(Battery)) {
+		status.battery[0] = 0;
+		status.low = false;
 		battery();
+	}
 	return strcmp(old.network, status.network) || strcmp(old.battery, status.battery);
 }
 

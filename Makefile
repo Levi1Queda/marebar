@@ -1,4 +1,4 @@
-VERSION = 0.2.0
+VERSION = 0.2.1
 PREFIX = /usr/local
 CC = cc
 CFLAGS = -O2 -std=c11 -Wall -Wextra -Wpedantic
@@ -64,8 +64,9 @@ check: build/marebar build/test-draw
 	! ./build/marebar --check -r unknown
 
 install: build/marebar
-	install -Dm755 $< "$(DESTDIR)$(PREFIX)/bin/marebar"
-	install -Dm644 LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/marebar/LICENSE"
+	mkdir -p "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/share/licenses/marebar"
+	install -m755 $< "$(DESTDIR)$(PREFIX)/bin/marebar"
+	install -m644 LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/marebar/LICENSE"
 
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/bin/marebar"
