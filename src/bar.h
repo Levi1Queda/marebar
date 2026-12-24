@@ -1,5 +1,5 @@
-#ifndef SWEETBAR_H
-#define SWEETBAR_H
+#ifndef MAREBAR_H
+#define MAREBAR_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -16,10 +16,11 @@ enum { MaxItems = 64, LineSize = 1024 };
 
 struct config {
 	const char *font, *title, *layout[Zones], *clock[2];
+	const char *const *menu_icon;
 	const char *menu, *terminal, *network, *custom;
 	int height, margin, gap, padding, space_padding, interval, tick;
 	uint32_t bg, fg, muted, accent, selected, hover;
-	bool top, reserve, stdin_status;
+	bool top, reserve, stdin_status, capsule;
 };
 
 struct status {

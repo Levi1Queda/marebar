@@ -12,6 +12,7 @@ struct config cfg = {
 	.tick = 60,
 
 	.top = true,
+	.capsule = false,
 	.reserve = true,
 	.height = 20,
 	.margin = 0,

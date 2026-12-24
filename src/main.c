@@ -32,7 +32,7 @@ static bool hidden;
 static void
 fail(const char *message)
 {
-	fprintf(stderr, "sweetbar: %s\n", message);
+	fprintf(stderr, "marebar: %s\n", message);
 	exit(EXIT_FAILURE);
 }
 
@@ -57,7 +57,7 @@ allocate(struct buffer *buf, int width)
 {
 	static const struct wl_buffer_listener listener = { .release = release };
 	int size = width * cfg.height * 4;
-	int fd = memfd_create("sweetbar", MFD_CLOEXEC);
+	int fd = memfd_create("marebar", MFD_CLOEXEC);
 	if (fd < 0 || ftruncate(fd, size) < 0)
 		fail("failed to create shared memory");
 	buf->pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -162,7 +162,7 @@ map_layer(struct bar *b)
 	b->surface = wl_compositor_create_surface(compositor);
 	wl_surface_set_user_data(b->surface, b);
 	b->layer = zwlr_layer_shell_v1_get_layer_surface(shell, b->surface, b->output->object,
-	                                                ZWLR_LAYER_SHELL_V1_LAYER_TOP, "sweetbar");
+	                                                ZWLR_LAYER_SHELL_V1_LAYER_TOP, "marebar");
 	zwlr_layer_surface_v1_add_listener(b->layer, &listener, b);
 	zwlr_layer_surface_v1_set_anchor(b->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
 	    ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (cfg.top ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP :
@@ -462,7 +462,7 @@ run(int signals)
 {
 	struct stream columns = { .fd = -1 }, input = { .fd = cfg.stdin_status ? 0 : -1 };
 	bool clean = false;
-	const char *fifo = enabled(Columns) ? getenv("SWEETWL_COLUMNS") : NULL;
+	const char *fifo = enabled(Columns) ? getenv("MARE_COLUMNS") : NULL;
 	time_t retry = 0;
 	time_t next = 0;
 	bool monitor = enabled(Network) || enabled(Battery);
@@ -541,7 +541,7 @@ number(const char *s, int min, int max, int base)
 	long n = strtol(s, &end, base);
 	if (end == s || *end || n < min || n > max ||
 	    (base == 16 && (strlen(s) != 6 || strspn(s, "0123456789abcdefABCDEF") != 6)))
-		fail("invalid value, see sweetbar -h");
+		fail("invalid value, see marebar -h");
 	return n;
 }
 
@@ -550,27 +550,29 @@ main(int argc, char **argv)
 {
 	static const struct wl_registry_listener listener = { .global = global, .global_remove = remove_global };
 	int c;
-	while ((c = getopt(argc, argv, "hvtbnsH:m:g:f:B:F:A:l:c:r:L:T:")) != -1) {
+	while ((c = getopt(argc, argv, "hvtbnsCH:m:g:f:B:F:A:l:c:r:L:T:")) != -1) {
 		switch (c) {
 		case 'v':
-			puts("sweetbar " VERSION);
+			puts("marebar " VERSION);
 			return 0;
 		case 'h':
-			puts("sweetbar [-h|-v] [-t|-b] [-n] [-s] [-H height] [-m margin] [-g gap]\n"
+			puts("marebar [-h|-v] [-t|-b] [-n] [-s] [-C] [-H height] [-m margin] [-g gap]\n"
 			     "         [-f font] [-B RRGGBB] [-F RRGGBB] [-A RRGGBB]\n"
 			     "         [-l left] [-c center] [-r right] [-L label] [-T format]\n"
 			     "Modules: menu,workspaces,columns,status,network,battery,clock\n"
-			     "-t top, -b bottom, -n do not reserve space, -s read status from stdin");
+			     "-t top, -b bottom, -n do not reserve space, -s read status from stdin\n"
+			     "-C center all modules in a capsule");
 			return 0;
 		case 't': cfg.top = true; break;
 		case 'b': cfg.top = false; break;
 		case 'n': cfg.reserve = false; break;
 		case 's': cfg.stdin_status = true; break;
+		case 'C': cfg.capsule = true; break;
 		case 'H': cfg.height = number(optarg, 4, 512, 10); break;
 		case 'm': cfg.margin = number(optarg, 0, 16384, 10); break;
 		case 'g': cfg.gap = number(optarg, 0, 16384, 10); break;
 		case 'f': cfg.font = optarg; break;
-		case 'L': cfg.title = optarg; break;
+		case 'L': cfg.title = optarg; cfg.menu_icon = NULL; break;
 		case 'T': cfg.clock[0] = optarg; cfg.tick = 1; break;
 		case 'B': cfg.bg = number(optarg, 0, 0xffffff, 16); break;
 		case 'F': cfg.fg = number(optarg, 0, 0xffffff, 16); break;
@@ -582,7 +584,7 @@ main(int argc, char **argv)
 		}
 	}
 	if (optind != argc || !parse_layout())
-		fail("invalid or duplicate argument or module, see sweetbar -h");
+		fail("invalid or duplicate argument or module, see marebar -h");
 	if (cfg.height < 4 || cfg.height > 512 || cfg.interval < 1 || cfg.interval > 86400 ||
 	    cfg.tick < 1 || cfg.tick > 60 || cfg.margin < 0 || cfg.margin > 16384 ||
 	    cfg.gap < 0 || cfg.gap > 16384 || cfg.padding < 0 || cfg.padding > 1024 ||
@@ -611,7 +613,7 @@ main(int argc, char **argv)
 	bool clean = run(signals);
 	signal(SIGCHLD, SIG_DFL);
 	if (!clean)
-		fprintf(stderr, "sweetbar: Wayland connection lost\n");
+		fprintf(stderr, "marebar: Wayland connection lost\n");
 	struct bar *b, *next;
 	struct output *out, *tmp;
 	wl_list_for_each_safe(b, next, &bars, link)

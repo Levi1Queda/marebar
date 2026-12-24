@@ -1,15 +1,14 @@
 <img align="right" src="assets/icon.png" width="64" alt="">
 
-# sweetbar
+# marebar
 
 A configurable Wayland bar written in C11. Arrange modules on the left,
 center and right of each output. Pick a font and colors, bind clicks to
 shell commands or pipe in text from your own program.
 
-![One possible layout with workspaces, a column counter and a clock](assets/sweetbar.png)
+![One possible layout with workspaces, a column counter and a clock](assets/marebar.png)
 
-The screenshot shows the defaults. Try a different layout with command-line
-flags, or edit `config.h` to make it yours.
+The capsule above is part of the [Ondas profile for Maré](https://github.com/Levi1Queda/mare/tree/main/rice/ondas). Edit `config.h` or use command-line flags to arrange the modules.
 
 ## Build
 
@@ -18,10 +17,10 @@ On Linux, install a C11 compiler, GNU Make, `pkg-config`, `wayland-scanner`,
 `wayland-client`, `wayland-cursor`, `fontconfig` and `freetype2`.
 
 ```sh
-git clone https://github.com/Levi1Queda/sweetbar.git
-cd sweetbar
+git clone https://github.com/Levi1Queda/marebar.git
+cd marebar
 make
-./build/sweetbar
+./build/marebar
 ```
 
 Run inside a Wayland session with `swc_panel` or `wlr-layer-shell` v3 or later.
@@ -32,7 +31,7 @@ For a 26 px bottom bar with workspaces on the left, a centered clock and
 network and battery indicators on the right, run
 
 ```sh
-./build/sweetbar -b -H 26 -m 8 -g 4 -B 161821 -F d8dee9 -A 405a78 \
+./build/marebar -b -H 26 -m 8 -g 4 -B 161821 -F d8dee9 -A 405a78 \
     -l workspaces -c clock -r network,battery
 ```
 
@@ -54,7 +53,7 @@ left-click command and font, and disable right-click.
 ```
 
 The default click commands use Fuzzel and Foot. Both are optional.
-Run `./build/sweetbar -h` for options or `./build/sweetbar -v` for the version.
+Run `./build/marebar -h` for options or `./build/marebar -v` for the version.
 
 Module names are case-sensitive.
 
@@ -71,7 +70,7 @@ Module names are case-sensitive.
 ## Geometry
 
 ```sh
-./build/sweetbar -b -H 24 -m 8 -g 4
+./build/marebar -b -H 24 -m 8 -g 4
 ```
 
 This places a 24 px bar at the bottom with 8 px side margins and a 4 px
@@ -87,14 +86,19 @@ gap from the bottom edge. The default reserved height includes the gap.
 | `.padding` | 6 | — | Horizontal padding on each side of a label |
 | `.space_padding` | 6 | — | Horizontal padding for workspace names |
 
+Use `-C` or set `.capsule = true` to gather the modules from all three
+zones into a centered capsule with transparent sides. The bar still
+reserves space along its full edge.
+
 ## Fonts and colors
 
 `.font` accepts a Fontconfig pattern. The default is `monospace:pixelsize=13`.
-Use `-f` for the font and `-L` for the menu label. Write colors as `0xRRGGBB`
+Scalable and monochrome bitmap faces are supported. Use `-f` for the font
+and `-L` for the menu label. Write colors as `0xRRGGBB`
 in C and as six hex digits on the command line.
 
 ```sh
-./build/sweetbar -f 'monospace:pixelsize=14' -L menu -A 005577
+./build/marebar -f 'monospace:pixelsize=14' -L menu -A 005577
 ```
 
 | Field | Default | Flag | Used for |
@@ -116,7 +120,7 @@ in C and as six hex digits on the command line.
 .tick = 1,
 ```
 
-`./build/sweetbar -T '%H:%M:%S'` changes the first format and sets `.tick`
+`./build/marebar -T '%H:%M:%S'` changes the first format and sets `.tick`
 to 1. Network and battery readings run only when enabled. Set `.interval`
 to change their 15-second refresh period.
 
@@ -138,7 +142,7 @@ Enable `-s` or set `.stdin_status = true` and put `status` in one region.
 To display a single centered message, run
 
 ```sh
-printf '%s\n' 'Build complete' | ./build/sweetbar -s -l '' -c status -r ''
+printf '%s\n' 'Build complete' | ./build/marebar -s -l '' -c status -r ''
 ```
 
 The bar reads up to 1023 bytes of literal text per line. It does not execute
@@ -150,10 +154,10 @@ modules in the same region.
 
 - Send `SIGUSR1` to the bar to toggle visibility and free or restore reserved
   space. Send `SIGHUP` to refresh network and battery readings.
-- `SWEETWL_COLUMNS` names a FIFO carrying `index total` pairs, one per line.
+- `MARE_COLUMNS` names a FIFO carrying `index total` pairs, one per line.
   The bar retries when the FIFO is missing or its writer disconnects.
   All outputs show the same counter. Scroll events send `SIGUSR1` or
-  `SIGUSR2` to the process identified by `SWEETWL_PID`.
+  `SIGUSR2` to the process identified by `MARE_PID`.
 
 ## Install
 

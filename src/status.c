@@ -16,8 +16,14 @@ enum module layout[Zones][Modules + 1];
 bool
 parse_layout(void)
 {
-	static const char *names[] = {
-		"menu", "workspaces", "columns", "status", "network", "battery", "clock"
+	static const char *names[Modules][2] = {
+		[Menu] = { "menu" },
+		[Spaces] = { "workspaces", "areas" },
+		[Columns] = { "columns", "colunas" },
+		[Status] = { "status" },
+		[Network] = { "network", "rede" },
+		[Battery] = { "battery", "bateria" },
+		[Clock] = { "clock", "relogio" },
 	};
 	bool seen[Modules] = {0};
 	for (int z = 0; z < Zones; ++z) {
@@ -26,9 +32,12 @@ parse_layout(void)
 		while (*s) {
 			size_t len = strcspn(s, ",");
 			int i;
-			for (i = 0; i < Modules; ++i)
-				if (strlen(names[i]) == len && !strncmp(names[i], s, len))
+			for (i = 0; i < Modules; ++i) {
+				const char *name = names[i][0], *alias = names[i][1];
+				if ((strlen(name) == len && !strncmp(name, s, len)) ||
+				    (alias && strlen(alias) == len && !strncmp(alias, s, len)))
 					break;
+			}
 			if (i == Modules || seen[i])
 				return false;
 			seen[i] = true;
@@ -207,7 +216,7 @@ launch(const char *command)
 	sigset_t mask;
 	pid_t pid = fork();
 	if (pid < 0)
-		perror("sweetbar: fork");
+		perror("marebar: fork");
 	if (pid)
 		return;
 	sigemptyset(&mask);
@@ -217,7 +226,7 @@ launch(const char *command)
 	if (cfg.stdin_status && !freopen("/dev/null", "r", stdin))
 		_exit(127);
 	execl("/bin/sh", "sh", "-c", command, (char *)NULL);
-	perror("sweetbar: action");
+	perror("marebar: action");
 	_exit(127);
 }
 
@@ -225,7 +234,7 @@ void
 action(struct hit hit, int button)
 {
 	if (hit.module == Columns && (button == 4 || button == 5)) {
-		const char *s = getenv("SWEETWL_PID");
+		const char *s = getenv("MARE_PID");
 		char *end;
 		if (s) {
 			long pid = strtol(s, &end, 10);
