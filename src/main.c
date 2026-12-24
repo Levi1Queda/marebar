@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <getopt.h>
 #include <limits.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
@@ -549,8 +550,26 @@ int
 main(int argc, char **argv)
 {
 	static const struct wl_registry_listener listener = { .global = global, .global_remove = remove_global };
-	int c;
-	while ((c = getopt(argc, argv, "hvtbnsCH:m:g:f:B:F:A:l:c:r:L:T:")) != -1) {
+	enum { Padding = 256, SpacePadding, Spacing, Underline, Active, Inactive,
+	       Muted, Selected, Hover, AltTime, Tick, Check };
+	static const struct option options[] = {
+		{ "padding", required_argument, NULL, Padding },
+		{ "workspace-padding", required_argument, NULL, SpacePadding },
+		{ "spacing", required_argument, NULL, Spacing },
+		{ "underline", required_argument, NULL, Underline },
+		{ "active-label", required_argument, NULL, Active },
+		{ "inactive-label", required_argument, NULL, Inactive },
+		{ "muted", required_argument, NULL, Muted },
+		{ "selected", required_argument, NULL, Selected },
+		{ "hover", required_argument, NULL, Hover },
+		{ "alt-time", required_argument, NULL, AltTime },
+		{ "tick", required_argument, NULL, Tick },
+		{ "check", no_argument, NULL, Check },
+		{0}
+	};
+	int c, tick = 0;
+	bool check = false;
+	while ((c = getopt_long(argc, argv, "hvtbnsCH:m:g:f:B:F:A:l:c:r:L:T:", options, NULL)) != -1) {
 		switch (c) {
 		case 'v':
 			puts("marebar " VERSION);
@@ -559,10 +578,26 @@ main(int argc, char **argv)
 			puts("marebar [-h|-v] [-t|-b] [-n] [-s] [-C] [-H height] [-m margin] [-g gap]\n"
 			     "         [-f font] [-B RRGGBB] [-F RRGGBB] [-A RRGGBB]\n"
 			     "         [-l left] [-c center] [-r right] [-L label] [-T format]\n"
+			     "         [--padding px] [--workspace-padding px] [--spacing px] [--underline px]\n"
+			     "         [--active-label text] [--inactive-label text]\n"
+			     "         [--muted RRGGBB] [--selected RRGGBB] [--hover RRGGBB]\n"
+			     "         [--alt-time format] [--tick seconds] [--check]\n"
 			     "Modules: menu,workspaces,columns,status,network,battery,clock\n"
 			     "-t top, -b bottom, -n do not reserve space, -s read status from stdin\n"
-			     "-C center all modules in a capsule");
+			     "-C center all modules in a capsule, --check validate options without Wayland");
 			return 0;
+		case Padding: cfg.padding = number(optarg, 0, 1024, 10); break;
+		case SpacePadding: cfg.space_padding = number(optarg, 0, 1024, 10); break;
+		case Spacing: cfg.spacing = number(optarg, 0, 1024, 10); break;
+		case Underline: cfg.underline = number(optarg, 0, 512, 10); break;
+		case Active: cfg.workspace_active = optarg; break;
+		case Inactive: cfg.workspace_inactive = optarg; break;
+		case Muted: cfg.muted = number(optarg, 0, 0xffffff, 16); break;
+		case Selected: cfg.selected = number(optarg, 0, 0xffffff, 16); break;
+		case Hover: cfg.hover = number(optarg, 0, 0xffffff, 16); break;
+		case AltTime: cfg.clock[1] = optarg; cfg.tick = 1; break;
+		case Tick: tick = number(optarg, 1, 60, 10); break;
+		case Check: check = true; break;
 		case 't': cfg.top = true; break;
 		case 'b': cfg.top = false; break;
 		case 'n': cfg.reserve = false; break;
@@ -583,15 +618,21 @@ main(int argc, char **argv)
 		default: return EXIT_FAILURE;
 		}
 	}
+	if (tick)
+		cfg.tick = tick;
 	if (optind != argc || !parse_layout())
 		fail("invalid or duplicate argument or module, see marebar -h");
 	if (cfg.height < 4 || cfg.height > 512 || cfg.interval < 1 || cfg.interval > 86400 ||
 	    cfg.tick < 1 || cfg.tick > 60 || cfg.margin < 0 || cfg.margin > 16384 ||
 	    cfg.gap < 0 || cfg.gap > 16384 || cfg.padding < 0 || cfg.padding > 1024 ||
-	    cfg.space_padding < 0 || cfg.space_padding > 1024)
+	    cfg.space_padding < 0 || cfg.space_padding > 1024 ||
+	    cfg.spacing < 0 || cfg.spacing > 1024 || cfg.underline < 0 ||
+	    cfg.underline > cfg.height - (cfg.capsule ? 2 * (cfg.height / 8) : 0))
 		fail("invalid geometry or interval");
 	if (cfg.stdin_status && fcntl(STDIN_FILENO, F_GETFD) < 0)
 		fail("-s requires an open standard input");
+	if (check)
+		return EXIT_SUCCESS;
 	int signals = signal_fd();
 	display = wl_display_connect(NULL);
 	if (!display)

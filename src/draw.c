@@ -129,7 +129,7 @@ text(const char *str, uint32_t *pixels, int stride, int left, int right, uint32_
 struct item {
 	struct hit hit;
 	const char *label;
-	int pad;
+	int pad, gap;
 	bool active;
 };
 
@@ -173,8 +173,9 @@ add(struct row *r, enum module mod, const char *label, uint32_t id, bool active)
 		return;
 	int pad = mod == Spaces ? cfg.space_padding : cfg.padding;
 	int w = (graphic ? icon(NULL, 0, 0, 0) : text(label, NULL, 0, 0, 65536, 0)) + pad * 2;
-	r->items[r->count++] = (struct item){ { 0, w, mod, id }, label, pad, active };
-	r->width += w;
+	int gap = r->count && r->items[r->count - 1].hit.module != mod ? cfg.spacing : 0;
+	r->items[r->count++] = (struct item){ { 0, w, mod, id }, label, pad, gap, active };
+	r->width += gap + w;
 }
 
 static void
@@ -192,7 +193,8 @@ build_row(struct row *r, enum zone zone, struct output *out, const char *columns
 				if (!remaining)
 					break;
 				if (out && out->group && s->group == out->group && !s->hidden && *s->name) {
-					add(r, m, s->name, s->id, s->active);
+					const char *label = s->active ? cfg.workspace_active : cfg.workspace_inactive;
+					add(r, m, label ? label : s->name, s->id, s->active);
 					--remaining;
 				}
 			}
@@ -225,20 +227,25 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 	for (int i = 0; i < r->count && x < end && bar->count < MaxItems; ++i) {
 		struct item *it = &r->items[i];
 		enum module m = it->hit.module;
-		uint32_t bg = it->active ? cfg.accent : cfg.bg;
+		bool underline = m == Spaces && it->active && cfg.underline;
+		uint32_t bg = it->active && !underline ? cfg.accent : cfg.bg;
 		uint32_t fg = it->active ? cfg.selected : m == Spaces ? cfg.muted : cfg.fg;
-		int stop = x + it->hit.width;
+		int left = x == start ? x : x + it->gap;
+		if (left >= end)
+			break;
+		int stop = left + it->hit.width;
 		if (m == Status) {
 			int available = end;
 			for (int j = i + 1; j < r->count; ++j)
-				available -= r->items[j].hit.width;
-			if (available <= x)
+				available -= r->items[j].gap + r->items[j].hit.width;
+			if (available <= left)
 				continue;
 			if (stop > available)
 				stop = available;
 		}
 		if (stop > end)
 			stop = end;
+		x = left;
 		if (!it->active && bar->pointer >= x && bar->pointer < stop && m != Battery) {
 			bg = cfg.hover;
 			fg = cfg.fg;
@@ -248,8 +255,9 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 		bar->hits[bar->count++] = it->hit;
 		for (int y = inset; y < cfg.height - inset; ++y) {
 			uint32_t *row = pixels + y * bar->width;
+			uint32_t color = underline && y >= cfg.height - inset - cfg.underline ? cfg.accent : bg;
 			for (int j = x; j < stop; ++j)
-				row[j] = 0xff000000 | bg;
+				row[j] = 0xff000000 | color;
 		}
 		if (m == Menu && cfg.menu_icon)
 			icon(pixels, bar->width, x + it->pad, stop);

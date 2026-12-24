@@ -19,6 +19,10 @@ struct config cfg = {
 	.gap = 0,
 	.padding = 6,
 	.space_padding = 6,
+	.spacing = 0,     /* Gap between modules, not individual workspaces. */
+	.underline = 0,   /* Active workspace underline in px. 0 uses a fill. */
+	.workspace_active = NULL,   /* NULL keeps the compositor name. */
+	.workspace_inactive = NULL,
 	.interval = 15,
 
 	.bg = 0x222222,

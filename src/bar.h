@@ -21,6 +21,8 @@ struct config {
 	int height, margin, gap, padding, space_padding, interval, tick;
 	uint32_t bg, fg, muted, accent, selected, hover;
 	bool top, reserve, stdin_status, capsule;
+	int spacing, underline;
+	const char *workspace_active, *workspace_inactive;
 };
 
 struct status {

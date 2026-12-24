@@ -38,6 +38,20 @@ network and battery indicators on the right, run
 Each list runs from left to right. Use each module once at most. Pass
 `''` to leave a region empty. Flags apply only to that run.
 
+For a compact capsule with an underlined active workspace and dots for the
+others, try
+
+![Marebar capsule with the second workspace active](assets/preview.png)
+
+```sh
+./build/marebar -C -H 30 -L apps --spacing 10 --workspace-padding 5 \
+    --underline 2 --inactive-label '·' -B 152433 -F d7edff -A 53dfc1 \
+    --muted 89a6bf --selected ffffff --hover 294157
+```
+
+Append `--check` to validate the layout, colors and numeric options without
+connecting to Wayland. It does not load fonts or run click commands.
+
 The first build copies [config.def.h](config.def.h) to `config.h`. Edit
 `struct config cfg` there, run `make` and restart the bar. Your local copy
 survives `make clean` and stays out of Git.
@@ -83,8 +97,16 @@ gap from the bottom edge. The default reserved height includes the gap.
 | `.height` | 20 | `-H` | Bar height in pixels, 4 to 512 |
 | `.margin` | 0 | `-m` | Margin on each side |
 | `.gap` | 0 | `-g` | Distance from the chosen edge |
-| `.padding` | 6 | — | Horizontal padding on each side of a label |
-| `.space_padding` | 6 | — | Horizontal padding for workspace names |
+| `.padding` | 6 | `--padding` | Horizontal padding on each side of a label |
+| `.space_padding` | 6 | `--workspace-padding` | Horizontal padding for workspace names |
+| `.spacing` | 0 | `--spacing` | Gap between visible modules in a row |
+| `.underline` | 0 | `--underline` | Active workspace underline thickness, or 0 for a filled background |
+
+Padding and spacing accept 0 to 1024 px. Gaps ignore pointer input.
+Workspaces stay together as one module. Use `--active-label` and
+`--inactive-label` to replace their names with literal text. An empty label
+hides that group. In `config.h`, set `.workspace_active` and
+`.workspace_inactive` to strings or leave them at `NULL` for the original names.
 
 Use `-C` or set `.capsule = true` to gather the modules from all three
 zones into a centered capsule with transparent sides. The bar still
@@ -105,10 +127,10 @@ in C and as six hex digits on the command line.
 | --- | --- | --- | --- |
 | `.bg` | `0x222222` | `-B` | Background |
 | `.fg` | `0xbbbbbb` | `-F` | Text |
-| `.muted` | `0xbbbbbb` | — | Inactive workspaces |
+| `.muted` | `0xbbbbbb` | `--muted` | Inactive workspaces |
 | `.accent` | `0x005577` | `-A` | Active workspace and alerts |
-| `.selected` | `0xeeeeee` | — | Text on the accent background |
-| `.hover` | `0x444444` | — | Hover background |
+| `.selected` | `0xeeeeee` | `--selected` | Active workspace and alert text |
+| `.hover` | `0x444444` | `--hover` | Hover background |
 
 ## Refresh intervals
 
@@ -120,8 +142,15 @@ in C and as six hex digits on the command line.
 .tick = 1,
 ```
 
-`./build/marebar -T '%H:%M:%S'` changes the first format and sets `.tick`
-to 1. Network and battery readings run only when enabled. Set `.interval`
+`-T` changes the first format and `--alt-time` changes the second.
+Either sets a one-second refresh unless you supply `--tick` (1 to 60 seconds).
+For a clock that switches to the date on click and wakes once a minute, use
+
+```sh
+./build/marebar -T '%H:%M' --alt-time '%Y-%m-%d' --tick 60
+```
+
+Network and battery readings run only when enabled. Set `.interval`
 to change their 15-second refresh period.
 
 ## Click commands

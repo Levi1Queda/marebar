@@ -1,4 +1,4 @@
-VERSION = 0.1.0
+VERSION = 0.2.0
 PREFIX = /usr/local
 CC = cc
 CFLAGS = -O2 -std=c11 -Wall -Wextra -Wpedantic
@@ -45,12 +45,23 @@ build/workspace.h: $(WORKSPACE_XML) | build
 build/marebar: $(SRC) $(PROTO) $(HEADERS) Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCS) -o $@ $(SRC) $(PROTO) $(LDFLAGS) $(LIBS)
 
-check: build/marebar
+build/test-draw: test/draw.c src/draw.c $(HEADERS) Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCS) -o $@ test/draw.c src/draw.c $(LDFLAGS) $(LIBS)
+
+check: build/marebar build/test-draw
+	./build/test-draw
+	./build/marebar --check -C --padding 8 --workspace-padding 4 --spacing 10 --underline 2 \
+	    --active-label '*' --inactive-label '.' --muted 999999 --selected ffffff --hover 333333 \
+	    --alt-time '%F' --tick 60
+	! ./build/marebar --check --spacing -1
+	! ./build/marebar --check --hover fff
+	! ./build/marebar --check --tick 0
+	! ./build/marebar --check -C -H 16 --underline 13
 	test "$$(./build/marebar -v)" = "marebar $(VERSION)"
 	./build/marebar -h
-	! ./build/marebar -H 0
+	! ./build/marebar --check -H 0
 	./build/marebar -s <&- 2>&1 | grep -F -- "-s requires an open standard input"
-	! ./build/marebar -r unknown
+	! ./build/marebar --check -r unknown
 
 install: build/marebar
 	install -Dm755 $< "$(DESTDIR)$(PREFIX)/bin/marebar"
