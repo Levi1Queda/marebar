@@ -32,11 +32,26 @@ main(void)
 	assert(bar.hits[3].x - bar.hits[2].x - bar.hits[2].width == cfg.spacing);
 	assert(hit_test(&bar, bar.hits[3].x - 1) == -1);
 	int clock_width = bar.hits[3].width;
+	int spaces_width = bar.hits[0].width + bar.hits[1].width;
 	layout[Left][0] = Modules;
 	bar.width = clock_width;
 	draw(&bar, pixels);
 	assert(bar.count == 1 && bar.hits[0].module == Clock && bar.hits[0].width == clock_width);
 	layout[Left][0] = Spaces;
+	layout[Center][0] = Status;
+	layout[Center][1] = Modules;
+	layout[Right][0] = Clock;
+	layout[Right][1] = Modules;
+	bar.width = spaces_width + clock_width + 20;
+	draw(&bar, pixels);
+	assert(bar.count == 4 && bar.hits[2].module == Status && bar.hits[2].width == 20);
+	assert(bar.hits[3].module == Clock && bar.hits[3].width == clock_width);
+	bar.width -= 20;
+	draw(&bar, pixels);
+	assert(bar.count == 3 && bar.hits[2].module == Clock && bar.hits[2].width == clock_width);
+	layout[Center][0] = Modules;
+	layout[Right][0] = Status;
+	layout[Right][1] = Clock;
 	for (int w = 1; w <= 320; ++w) {
 		bar.width = w;
 		cfg.capsule = w % 2;

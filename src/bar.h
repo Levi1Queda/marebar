@@ -35,6 +35,7 @@ struct stream {
 	int fd;
 	size_t used;
 	char line[LineSize];
+	bool overflow;
 };
 
 struct output {
@@ -71,6 +72,7 @@ struct bar {
 	struct swc_panel *panel;
 	struct zwlr_layer_surface_v1 *layer;
 	struct wl_surface *surface;
+	struct wl_callback *frame;
 	struct output *output;
 	struct buffer buffers[2];
 	uint32_t name;

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <wayland-cursor.h>
 #include "bar.h"
@@ -76,9 +77,19 @@ allocate(struct buffer *buf, int width)
 }
 
 static void
+frame_done(void *data, struct wl_callback *callback, uint32_t time)
+{
+	struct bar *b = data;
+	(void)time;
+	wl_callback_destroy(callback);
+	b->frame = NULL;
+}
+
+static void
 redraw(struct bar *b)
 {
-	if (!b->width || !b->dirty || hidden)
+	static const struct wl_callback_listener listener = { .done = frame_done };
+	if (!b->width || !b->dirty || b->frame || hidden)
 		return;
 	struct buffer *buf = &b->buffers[b->buffers[0].busy];
 	if (buf->busy)
@@ -93,6 +104,8 @@ redraw(struct bar *b)
 	wl_region_destroy(input);
 	wl_surface_attach(b->surface, buf->object, 0, 0);
 	wl_surface_damage(b->surface, 0, 0, b->width, cfg.height);
+	b->frame = wl_surface_frame(b->surface);
+	wl_callback_add_listener(b->frame, &listener, b);
 	wl_surface_commit(b->surface);
 	buf->busy = true;
 	b->dirty = false;
@@ -120,11 +133,20 @@ reset_buffers(struct bar *b)
 }
 
 static void
+cancel_frame(struct bar *b)
+{
+	if (b->frame)
+		wl_callback_destroy(b->frame);
+	b->frame = NULL;
+}
+
+static void
 unmap_layer(struct bar *b)
 {
 	if (focus == b)
 		focus = NULL;
 	b->pointer = -1;
+	cancel_frame(b);
 	zwlr_layer_surface_v1_destroy(b->layer);
 	wl_surface_destroy(b->surface);
 	b->layer = NULL;
@@ -142,6 +164,7 @@ configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial,
 	if (!width || width > 65536)
 		fail("invalid panel width");
 	if ((int)width != b->width) {
+		cancel_frame(b);
 		reset_buffers(b);
 		b->width = width;
 	}
@@ -203,6 +226,7 @@ toggle(void)
 			continue;
 		reserve(b);
 		if (hidden) {
+			cancel_frame(b);
 			wl_surface_attach(b->surface, NULL, 0, 0);
 			wl_surface_commit(b->surface);
 			b->pointer = -1;
@@ -219,8 +243,10 @@ docked(void *data, struct swc_panel *panel, uint32_t length)
 	(void)panel;
 	if (length <= 2u * cfg.margin || length > 65536)
 		fail("output width is incompatible with margins");
-	if (b->width != (int)length - 2 * cfg.margin)
+	if (b->width != (int)length - 2 * cfg.margin) {
+		cancel_frame(b);
 		reset_buffers(b);
+	}
 	b->width = length - 2 * cfg.margin;
 	reserve(b);
 	b->dirty = true;
@@ -268,6 +294,7 @@ destroy_bar(struct bar *b)
 	if (b == focus)
 		focus = NULL;
 	if (b->panel) {
+		cancel_frame(b);
 		swc_panel_destroy(b->panel);
 		wl_surface_destroy(b->surface);
 	}
@@ -397,7 +424,7 @@ global(void *data, struct wl_registry *r, uint32_t name, const char *interface, 
 	else if (!strcmp(interface, "wl_seat") && !seat) {
 		seat = BIND(wl_seat);
 		wl_seat_add_listener(seat, &listener, NULL);
-	} else if (!strcmp(interface, "swc_screen")) {
+	} else if (!strcmp(interface, "swc_screen") && !use_layer) {
 		struct bar *b = calloc(1, sizeof *b);
 		if (!b)
 			fail("out of memory");
@@ -487,21 +514,52 @@ run(int signals)
 {
 	struct stream columns = { .fd = -1 }, input = { .fd = cfg.stdin_status ? 0 : -1 };
 	const char *fifo = enabled(Columns) ? getenv("MARE_COLUMNS") : NULL;
-	time_t retry = 0;
-	time_t next = 0;
+	if (fifo && !*fifo)
+		fifo = NULL;
+	int64_t retry = 0, next = 0;
+	time_t clock_slot = 0;
+	bool clock_started = false, clock_enabled = enabled(Clock);
 	bool monitor = enabled(Network) || enabled(Battery);
+	int wayland = wl_display_get_fd(display);
 	while (!quit) {
+		if (wl_display_dispatch_pending(display) < 0)
+			break;
 		struct bar *b;
-		time_t now = time(NULL);
-		bool dirty = update_clock(now);
-		if (fifo && *fifo && columns.fd < 0 && (now >= retry || retry - now > 1)) {
+		int timeout = -1;
+		bool dirty = false;
+		if (clock_enabled) {
+			struct timespec wall;
+			if (clock_gettime(CLOCK_REALTIME, &wall) < 0)
+				fail("clock_gettime failed");
+			time_t slot = wall.tv_sec / cfg.tick;
+			if (!clock_started || slot != clock_slot) {
+				dirty = update_clock(wall.tv_sec);
+				clock_slot = slot;
+				clock_started = true;
+			}
+			timeout = (cfg.tick - wall.tv_sec % cfg.tick) * 1000 - wall.tv_nsec / 1000000;
+		}
+		struct timespec elapsed;
+		if (clock_gettime(CLOCK_MONOTONIC, &elapsed) < 0)
+			fail("clock_gettime failed");
+		int64_t now = (int64_t)elapsed.tv_sec * 1000 + elapsed.tv_nsec / 1000000;
+		if (fifo && columns.fd < 0 && now >= retry) {
 			columns.fd = open(fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-			retry = now + 1;
+			struct stat st;
+			if (columns.fd >= 0 && (fstat(columns.fd, &st) < 0 || !S_ISFIFO(st.st_mode))) {
+				close(columns.fd);
+				columns.fd = -1;
+			}
+			retry = now + 1000;
 		}
-		if (monitor && (now >= next || next - now > cfg.interval)) {
+		if (monitor && now >= next) {
 			dirty |= update_system();
-			next = now + cfg.interval;
+			next = now + cfg.interval * 1000;
 		}
+		if (monitor && (timeout < 0 || next - now < timeout))
+			timeout = next - now;
+		if (fifo && columns.fd < 0 && (timeout < 0 || retry - now < timeout))
+			timeout = retry - now;
 		if (dirty)
 			invalidate();
 		wl_list_for_each(b, &bars, link) {
@@ -513,25 +571,34 @@ run(int signals)
 			redraw(b);
 		}
 		struct pollfd fds[] = {
-			{ wl_display_get_fd(display), POLLIN, 0 }, { signals, POLLIN, 0 },
+			{ wayland, POLLIN, 0 }, { signals, POLLIN, 0 },
 			{ columns.fd, POLLIN, 0 }, { input.fd, POLLIN, 0 },
 		};
+		if (wl_display_prepare_read(display) < 0)
+			continue;
 		if (wl_display_flush(display) < 0) {
-			if (errno != EAGAIN)
+			if (errno != EAGAIN) {
+				wl_display_cancel_read(display);
 				break;
+			}
 			fds[0].events |= POLLOUT;
 		}
-		int timeout = enabled(Clock) ? cfg.tick - now % cfg.tick : -1;
-		if (monitor && (timeout < 0 || next - now < timeout))
-			timeout = next - now;
-		if (fifo && *fifo && columns.fd < 0 && (timeout < 0 || timeout > 1))
-			timeout = 1;
-		if (poll(fds, LEN(fds), timeout < 0 ? -1 : timeout * 1000) < 0) {
-			if (errno == EINTR)
+		if (poll(fds, LEN(fds), timeout) < 0) {
+			int error = errno;
+			wl_display_cancel_read(display);
+			if (error == EINTR)
 				continue;
 			fail("poll failed");
 		}
+		if (fds[0].revents & POLLIN) {
+			if (wl_display_read_events(display) < 0)
+				break;
+		} else {
+			wl_display_cancel_read(display);
+		}
 		if (quit)
+			break;
+		if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL))
 			break;
 		if (fds[1].revents) {
 			unsigned char bytes[64];
@@ -543,10 +610,6 @@ run(int signals)
 					next = 0;
 			}
 		}
-		if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL))
-			break;
-		if ((fds[0].revents & POLLIN) && wl_display_dispatch(display) < 0)
-			break;
 		if (fds[2].revents && read_stream(&columns, ColumnsPipe))
 			invalidate();
 		if (fds[3].revents && read_stream(&input, Input))
@@ -554,6 +617,8 @@ run(int signals)
 	}
 	if (columns.fd >= 0)
 		close(columns.fd);
+	if (input.fd >= 0)
+		close(input.fd);
 	return quit != 0;
 }
 
@@ -573,7 +638,8 @@ main(int argc, char **argv)
 {
 	static const struct wl_registry_listener listener = { .global = global, .global_remove = remove_global };
 	enum { Padding = 256, SpacePadding, Spacing, Underline, Active, Inactive,
-	       Muted, Selected, Hover, AltTime, Tick, Check };
+	       Muted, Selected, Hover, AltTime, Tick, Interval, MenuCommand,
+	       TerminalCommand, NetworkCommand, StatusCommand, Check };
 	static const struct option options[] = {
 		{ "padding", required_argument, NULL, Padding },
 		{ "workspace-padding", required_argument, NULL, SpacePadding },
@@ -586,6 +652,11 @@ main(int argc, char **argv)
 		{ "hover", required_argument, NULL, Hover },
 		{ "alt-time", required_argument, NULL, AltTime },
 		{ "tick", required_argument, NULL, Tick },
+		{ "interval", required_argument, NULL, Interval },
+		{ "menu-command", required_argument, NULL, MenuCommand },
+		{ "terminal-command", required_argument, NULL, TerminalCommand },
+		{ "network-command", required_argument, NULL, NetworkCommand },
+		{ "status-command", required_argument, NULL, StatusCommand },
 		{ "check", no_argument, NULL, Check },
 		{0}
 	};
@@ -603,7 +674,9 @@ main(int argc, char **argv)
 			     "         [--padding px] [--workspace-padding px] [--spacing px] [--underline px]\n"
 			     "         [--active-label text] [--inactive-label text]\n"
 			     "         [--muted RRGGBB] [--selected RRGGBB] [--hover RRGGBB]\n"
-			     "         [--alt-time format] [--tick seconds] [--check]\n"
+			     "         [--alt-time format] [--tick seconds] [--interval seconds] [--check]\n"
+			     "         [--menu-command cmd] [--terminal-command cmd]\n"
+			     "         [--network-command cmd] [--status-command cmd]\n"
 			     "Modules: menu,workspaces,columns,status,network,battery,clock\n"
 			     "-t top, -b bottom, -n do not reserve space, -s read status from stdin\n"
 			     "-C center all modules in a capsule, --check validate options without Wayland");
@@ -619,6 +692,11 @@ main(int argc, char **argv)
 		case Hover: cfg.hover = number(optarg, 0, 0xffffff, 16); break;
 		case AltTime: cfg.clock[1] = optarg; cfg.tick = 1; break;
 		case Tick: tick = number(optarg, 1, 60, 10); break;
+		case Interval: cfg.interval = number(optarg, 1, 86400, 10); break;
+		case MenuCommand: cfg.menu = optarg; break;
+		case TerminalCommand: cfg.terminal = optarg; break;
+		case NetworkCommand: cfg.network = optarg; break;
+		case StatusCommand: cfg.custom = optarg; break;
 		case Check: check = true; break;
 		case 't': cfg.top = true; break;
 		case 'b': cfg.top = false; break;
@@ -642,6 +720,8 @@ main(int argc, char **argv)
 	}
 	if (tick)
 		cfg.tick = tick;
+	if (!cfg.font || !cfg.clock[0] || !cfg.clock[1])
+		fail("font and clock formats must be strings");
 	if (optind != argc || !parse_layout())
 		fail("invalid or duplicate argument or module, see marebar -h");
 	if (cfg.height < 4 || cfg.height > 512 || cfg.interval < 1 || cfg.interval > 86400 ||
@@ -663,14 +743,17 @@ main(int argc, char **argv)
 	wl_registry_add_listener(registry, &listener, NULL);
 	if (wl_display_roundtrip(display) < 0 || !compositor || !shm)
 		fail("failed to initialize Wayland");
-	if (wl_list_empty(&bars) && shell) {
+	if (shell && (!manager || wl_list_empty(&bars))) {
+		struct bar *b, *next;
 		struct output *out;
+		wl_list_for_each_safe(b, next, &bars, link)
+			destroy_bar(b);
 		use_layer = true;
 		wl_list_for_each(out, &outputs, link)
 			add_layer_bar(out);
 	}
-	if ((!use_layer && !manager) || wl_list_empty(&bars))
-		fail("requires swc_panel or layer-shell v3 with an active output");
+	if (!use_layer && !manager)
+		fail("requires swc_panel or layer-shell v3");
 	if (!font_open())
 		fail("could not open font");
 	bool clean = run(signals);

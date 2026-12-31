@@ -1,4 +1,4 @@
-VERSION = 0.2.1
+VERSION = 1.0.0
 PREFIX = /usr/local
 CC = cc
 CFLAGS = -O2 -std=c11 -Wall -Wextra -Wpedantic
@@ -16,7 +16,7 @@ LIBS = $(shell pkg-config --libs $(PKGS))
 all: build/marebar
 
 config.h:
-	cp config.def.h $@
+	test -e $@ || cp config.def.h $@
 
 build:
 	mkdir -p $@
@@ -48,14 +48,20 @@ build/marebar: $(SRC) $(PROTO) $(HEADERS) Makefile
 build/test-draw: test/draw.c src/draw.c $(HEADERS) Makefile
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCS) -o $@ test/draw.c src/draw.c $(LDFLAGS) $(LIBS)
 
-check: build/marebar build/test-draw
+build/test-status: test/status.c src/status.c $(HEADERS) Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCS) -o $@ test/status.c src/status.c $(LDFLAGS) $(LIBS)
+
+check: build/marebar build/test-draw build/test-status
 	./build/test-draw
+	./build/test-status
 	./build/marebar --check -C --padding 8 --workspace-padding 4 --spacing 10 --underline 2 \
 	    --active-label '*' --inactive-label '.' --muted 999999 --selected ffffff --hover 333333 \
-	    --alt-time '%F' --tick 60
+	    --alt-time '%F' --tick 60 --interval 30 --menu-command 'fuzzel --show-actions' \
+	    --terminal-command foot --network-command '' --status-command 'notify-send ready'
 	! ./build/marebar --check --spacing -1
 	! ./build/marebar --check --hover fff
 	! ./build/marebar --check --tick 0
+	! ./build/marebar --check --interval 86401
 	! ./build/marebar --check -C -H 16 --underline 13
 	test "$$(./build/marebar -v)" = "marebar $(VERSION)"
 	./build/marebar -h

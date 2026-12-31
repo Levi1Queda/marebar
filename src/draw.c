@@ -8,6 +8,11 @@
 
 static FT_Library library;
 static FT_Face face;
+static struct {
+	FcChar32 character;
+	int width;
+	bool valid;
+} advances[256];
 
 static bool
 font_size(unsigned pixels)
@@ -67,6 +72,7 @@ font_close(void)
 	if (library)
 		FT_Done_FreeType(library);
 	library = NULL;
+	memset(advances, 0, sizeof advances);
 	FcFini();
 }
 
@@ -96,12 +102,25 @@ text(const char *str, uint32_t *pixels, int stride, int left, int right, uint32_
 		}
 		str += n;
 		len -= n;
+		unsigned slot = ch % LEN(advances);
+		if (!pixels && advances[slot].valid && advances[slot].character == ch) {
+			x += advances[slot].width;
+			continue;
+		}
 		if (FT_Load_Char(face, ch, pixels ? FT_LOAD_RENDER : FT_LOAD_DEFAULT))
 			continue;
 		FT_GlyphSlot glyph = face->glyph;
+		int advance = glyph->advance.x >> 6;
+		if (!pixels) {
+			advances[slot].character = ch;
+			advances[slot].width = advance;
+			advances[slot].valid = true;
+			x += advance;
+			continue;
+		}
 		FT_Bitmap *b = &glyph->bitmap;
 		bool mono = b->pixel_mode == FT_PIXEL_MODE_MONO;
-		if (pixels && (mono || b->pixel_mode == FT_PIXEL_MODE_GRAY)) {
+		if (mono || b->pixel_mode == FT_PIXEL_MODE_GRAY) {
 			const unsigned char *top = b->buffer;
 			if (b->pitch < 0 && b->rows)
 				top -= (ptrdiff_t)(b->rows - 1) * b->pitch;
@@ -121,7 +140,7 @@ text(const char *str, uint32_t *pixels, int stride, int left, int right, uint32_
 				}
 			}
 		}
-		x += glyph->advance.x >> 6;
+		x += advance;
 	}
 	return x - left;
 }
@@ -137,6 +156,32 @@ struct row {
 	struct item items[MaxItems];
 	int count, width;
 };
+
+static void
+fit_status(struct row *r, int width)
+{
+	for (int i = 0; i < r->count; ++i) {
+		struct item *it = &r->items[i];
+		if (it->hit.module != Status)
+			continue;
+		int excess = r->width - width;
+		if (excess <= 0)
+			return;
+		if (excess < it->hit.width) {
+			it->hit.width -= excess;
+			r->width = width;
+			return;
+		}
+		r->width -= it->hit.width + it->gap;
+		--r->count;
+		memmove(it, it + 1, (r->count - i) * sizeof *it);
+		if (i == 0 && r->count) {
+			r->width -= it->gap;
+			it->gap = 0;
+		}
+		return;
+	}
+}
 
 /* A small pixel drawing can replace the menu label without a second font. */
 static int
@@ -194,6 +239,8 @@ build_row(struct row *r, enum zone zone, struct output *out, const char *columns
 					break;
 				if (out && out->group && s->group == out->group && !s->hidden && *s->name) {
 					const char *label = s->active ? cfg.workspace_active : cfg.workspace_inactive;
+					if (label && !*label)
+						continue;
 					add(r, m, label ? label : s->name, s->id, s->active);
 					--remaining;
 				}
@@ -234,15 +281,6 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 		if (left >= end)
 			break;
 		int stop = left + it->hit.width;
-		if (m == Status) {
-			int available = end;
-			for (int j = i + 1; j < r->count; ++j)
-				available -= r->items[j].gap + r->items[j].hit.width;
-			if (available <= left)
-				continue;
-			if (stop > available)
-				stop = available;
-		}
 		if (stop > end)
 			stop = end;
 		x = left;
@@ -253,7 +291,7 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 		it->hit.x = x;
 		it->hit.width = stop - x;
 		bar->hits[bar->count++] = it->hit;
-		for (int y = inset; y < cfg.height - inset; ++y) {
+		for (int y = inset; (bg != cfg.bg || underline) && y < cfg.height - inset; ++y) {
 			uint32_t *row = pixels + y * bar->width;
 			uint32_t color = underline && y >= cfg.height - inset - cfg.underline ? cfg.accent : bg;
 			for (int j = x; j < stop; ++j)
@@ -262,7 +300,7 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 		if (m == Menu && cfg.menu_icon)
 			icon(pixels, bar->width, x + it->pad, stop);
 		else
-			text(it->label, pixels, bar->width, x + it->pad, stop - 1, fg);
+			text(it->label, pixels, bar->width, x + it->pad, stop, fg);
 		x = stop;
 	}
 }
@@ -276,6 +314,9 @@ draw_capsule(struct bar *bar, uint32_t *pixels, struct row *row)
 	int radius = cfg.height / 2;
 	if (radius > bar->width / 4)
 		radius = bar->width / 4;
+	fit_status(row, bar->width - 2 * radius);
+	if (!row->count)
+		return;
 	int width = row->width + 2 * radius;
 	if (width > bar->width)
 		width = bar->width;
@@ -326,6 +367,10 @@ draw(struct bar *bar, uint32_t *pixels)
 		pixels[i] = 0xff000000 | cfg.bg;
 	for (int i = 0; i < Zones; ++i)
 		build_row(&rows[i], i, bar->output, columns);
+	/* Give status only the space left by the other modules in all zones. */
+	int total = rows[Left].width + rows[Center].width + rows[Right].width;
+	for (int i = 0; i < Zones; ++i)
+		fit_status(&rows[i], bar->width - total + rows[i].width);
 	int w = bar->width, l = rows[Left].width, r = rows[Right].width;
 	if (l + r > w) {
 		if (l > w / 2 && r > w / 2)

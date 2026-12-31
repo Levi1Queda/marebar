@@ -37,7 +37,7 @@ parse_layout(void)
 	};
 	bool seen[Modules] = {0};
 	for (int z = 0; z < Zones; ++z) {
-		const char *s = cfg.layout[z];
+		const char *s = cfg.layout[z] ? cfg.layout[z] : "";
 		int n = 0;
 		while (*s) {
 			size_t len = strcspn(s, ",");
@@ -77,16 +77,21 @@ enabled(enum module module)
 static bool
 line(struct stream *s, enum source source)
 {
+	bool overflow = s->overflow;
 	s->line[s->used] = 0;
 	s->used = 0;
+	s->overflow = false;
 	if (source == ColumnsPipe) {
+		if (overflow)
+			return false;
 		char *end;
+		errno = 0;
 		long index = strtol(s->line, &end, 10);
-		if (end == s->line || *end != ' ')
+		if (errno == ERANGE || end == s->line || *end != ' ')
 			return false;
 		char *start = end + 1;
 		long total = strtol(start, &end, 10);
-		if (end == start || *end || index < 0 || index > total || total > INT_MAX)
+		if (errno == ERANGE || end == start || *end || index < 0 || index > total || total > INT_MAX)
 			return false;
 		if (index == status.current && total == status.total)
 			return false;
@@ -114,6 +119,7 @@ read_stream(struct stream *s, enum source source)
 		s->fd = -1;
 		if (source == ColumnsPipe) {
 			s->used = 0;
+			s->overflow = false;
 			return false;
 		}
 		return s->used && line(s, source);
@@ -121,8 +127,12 @@ read_stream(struct stream *s, enum source source)
 	for (ssize_t i = 0; i < n; ++i) {
 		if (buf[i] == '\n')
 			changed |= line(s, source);
-		else if ((unsigned char)buf[i] >= ' ' && s->used < sizeof s->line - 1)
-			s->line[s->used++] = buf[i];
+		else if ((unsigned char)buf[i] >= ' ') {
+			if (s->used < sizeof s->line - 1)
+				s->line[s->used++] = buf[i];
+			else
+				s->overflow = true;
+		}
 	}
 	return changed;
 }
@@ -262,7 +272,8 @@ update_system(void)
 		status.low = false;
 		battery();
 	}
-	return strcmp(old.network, status.network) || strcmp(old.battery, status.battery);
+	return old.offline != status.offline || old.low != status.low ||
+	       strcmp(old.network, status.network) || strcmp(old.battery, status.battery);
 }
 
 static void
@@ -308,8 +319,8 @@ action(struct hit hit, int button)
 		case Status: launch(cfg.custom); break;
 		case Clock:
 			status.date = !status.date;
-			update_clock(time(NULL));
-			invalidate();
+			if (update_clock(time(NULL)))
+				invalidate();
 			break;
 		default: break;
 		}

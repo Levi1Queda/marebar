@@ -163,7 +163,7 @@ For a clock that switches to the date on click and wakes once a minute, use
 ```
 
 Network and battery readings run only when enabled. Set `.interval`
-to change their 15-second refresh period.
+or pass `--interval` to change their 15-second refresh period.
 
 Linux reads network and battery data from sysfs. FreeBSD checks link state
 with `getifaddrs` and reads `hw.acpi.battery.life` and `hw.acpi.battery.state`
@@ -171,8 +171,8 @@ with `sysctlbyname`. No polling subprocesses are needed.
 
 ## Click commands
 
-Each command runs through `/bin/sh -c`. Set a field to `NULL` to disable the
-action. These programs are only needed when you click their modules.
+Each command runs through `/bin/sh -c`. Set a field to `NULL` or pass an
+empty command to disable the action.
 
 ```c
 .menu = "fuzzel",
@@ -180,6 +180,9 @@ action. These programs are only needed when you click their modules.
 .network = "nm-connection-editor",
 .custom = NULL,
 ```
+
+Override these fields at launch with `--menu-command`, `--terminal-command`,
+`--network-command` and `--status-command`, respectively.
 
 ## External text
 
@@ -192,8 +195,8 @@ printf '%s\n' 'Build complete' | ./build/marebar -s -l '' -c status -r ''
 
 The bar reads up to 1023 bytes of literal text per line. It does not execute
 input or interpret markup. An empty line clears the label. Closing the pipe
-leaves the last line visible. Long labels are clipped to preserve later
-modules in the same region.
+leaves the last line visible. Long status labels yield space to other modules
+across the bar.
 
 ## Session integration
 

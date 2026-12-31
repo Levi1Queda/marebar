@@ -74,22 +74,19 @@ workspace(void *data, Manager *m, Handle *handle)
 static void
 output_enter(void *data, Group *group, struct wl_output *output)
 {
+	struct output *out = output ? wl_output_get_user_data(output) : NULL;
 	(void)data;
-	if (output) {
-		struct output *out = wl_output_get_user_data(output);
+	if (out)
 		out->group = group;
-	}
 }
 
 static void
 output_leave(void *data, Group *group, struct wl_output *output)
 {
+	struct output *out = output ? wl_output_get_user_data(output) : NULL;
 	(void)data;
-	if (output) {
-		struct output *out = wl_output_get_user_data(output);
-		if (out->group == group)
-			out->group = NULL;
-	}
+	if (out && out->group == group)
+		out->group = NULL;
 }
 
 static void
@@ -97,7 +94,8 @@ workspace_enter(void *data, Group *group, Handle *handle)
 {
 	struct space *s = ext_workspace_handle_v1_get_user_data(handle);
 	(void)data;
-	s->group = group;
+	if (s)
+		s->group = group;
 }
 
 static void
@@ -105,7 +103,7 @@ workspace_leave(void *data, Group *group, Handle *handle)
 {
 	struct space *s = ext_workspace_handle_v1_get_user_data(handle);
 	(void)data;
-	if (s->group == group)
+	if (s && s->group == group)
 		s->group = NULL;
 }
 
@@ -166,6 +164,8 @@ workspace_bind(struct wl_registry *registry, uint32_t name)
 	static const struct ext_workspace_manager_v1_listener listener = {
 		.workspace_group = workspace_group, .workspace = workspace, .done = done, .finished = finished,
 	};
+	if (manager)
+		return;
 	manager = wl_registry_bind(registry, name, &ext_workspace_manager_v1_interface, 1);
 	ext_workspace_manager_v1_add_listener(manager, &listener, NULL);
 }
