@@ -3,16 +3,81 @@
 #include FT_FREETYPE_H
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "bar.h"
 
 static FT_Library library;
 static FT_Face face;
-static struct {
+
+struct glyph {
 	FcChar32 character;
-	int width;
-	bool valid;
-} advances[256];
+	FT_Bitmap bitmap;
+	size_t bytes;
+	int advance, left, top;
+	bool valid, rendered;
+};
+
+enum { GlyphCacheBytes = 512 * 1024 };
+static struct glyph glyphs[256];
+static size_t glyph_cache_bytes;
+
+static void
+evict_glyph(struct glyph *glyph)
+{
+	free(glyph->bitmap.buffer);
+	glyph_cache_bytes -= glyph->bytes;
+	*glyph = (struct glyph){0};
+}
+
+static const struct glyph *
+load_glyph(FcChar32 ch, bool render, struct glyph *temporary)
+{
+	struct glyph *glyph = &glyphs[ch % LEN(glyphs)];
+	if (glyph->valid && glyph->character == ch) {
+		if (!render || glyph->rendered)
+			return glyph;
+	} else
+		evict_glyph(glyph);
+
+	if (FT_Load_Char(face, ch, render ? FT_LOAD_RENDER : FT_LOAD_DEFAULT))
+		return NULL;
+	FT_GlyphSlot slot = face->glyph;
+	if (!glyph->valid) {
+		glyph->character = ch;
+		glyph->advance = slot->advance.x >> 6;
+		glyph->valid = true;
+	}
+	if (!render)
+		return glyph;
+
+	glyph->left = slot->bitmap_left;
+	glyph->top = slot->bitmap_top;
+	const FT_Bitmap *bitmap = &slot->bitmap;
+	if (!bitmap->buffer || !bitmap->width || !bitmap->rows ||
+	    (bitmap->pixel_mode != FT_PIXEL_MODE_MONO && bitmap->pixel_mode != FT_PIXEL_MODE_GRAY)) {
+		glyph->rendered = true;
+		return glyph;
+	}
+	uint64_t pitch = bitmap->pitch < 0 ? -(int64_t)bitmap->pitch : bitmap->pitch;
+	uint64_t bytes = pitch * bitmap->rows;
+	if (bytes <= GlyphCacheBytes - glyph_cache_bytes) {
+		unsigned char *copy = malloc((size_t)bytes);
+		if (copy) {
+			memcpy(copy, bitmap->buffer, (size_t)bytes);
+			glyph->bitmap = *bitmap;
+			glyph->bitmap.buffer = copy;
+			glyph->bytes = bytes;
+			glyph->rendered = true;
+			glyph_cache_bytes += bytes;
+			return glyph;
+		}
+	}
+	/* The uncached bitmap is valid until the next glyph load. */
+	*temporary = *glyph;
+	temporary->bitmap = *bitmap;
+	return temporary;
+}
 
 static bool
 font_size(unsigned pixels)
@@ -66,13 +131,14 @@ font_open(void)
 void
 font_close(void)
 {
+	for (size_t i = 0; i < LEN(glyphs); ++i)
+		evict_glyph(&glyphs[i]);
 	if (face)
 		FT_Done_Face(face);
 	face = NULL;
 	if (library)
 		FT_Done_FreeType(library);
 	library = NULL;
-	memset(advances, 0, sizeof advances);
 	FcFini();
 }
 
@@ -86,70 +152,86 @@ blend(uint32_t bg, uint32_t fg, unsigned alpha)
 	       ((((bg & g) * (256 - a) + (fg & g) * a) >> 8) & g);
 }
 
-/* Measure and paint with the same advances. Clip glyphs to their own cell. */
-static int
-text(const char *str, uint32_t *pixels, int stride, int left, int right, uint32_t fg)
+static FcChar32
+next_character(const char **text, int *length)
 {
-	int x = left, len = strlen(str);
+	FcChar32 ch;
+	int n = FcUtf8ToUcs4((const FcChar8 *)*text, &ch, *length);
+	if (n <= 0) {
+		n = 1;
+		ch = 0xfffd;
+	}
+	*text += n;
+	*length -= n;
+	return ch;
+}
+
+static int
+text_width(const char *str)
+{
+	int width = 0, len = strlen(str);
+	while (len && width < MaxBarWidth) {
+		const struct glyph *glyph = load_glyph(next_character(&str, &len), false, NULL);
+		if (glyph)
+			width += glyph->advance;
+	}
+	return width;
+}
+
+/* A null buffer tests whether any glyph coverage fits in the clip. */
+static bool
+paint_text(const char *str, uint32_t *pixels, int stride, int x, int left, int right, uint32_t fg)
+{
+	if (left >= right)
+		return false;
+	int len = strlen(str);
 	int baseline = (cfg.height + (int)((face->size->metrics.ascender +
 	                                    face->size->metrics.descender) >> 6)) / 2;
-	while (len && x < right) {
-		FcChar32 ch;
-		int n = FcUtf8ToUcs4((const FcChar8 *)str, &ch, len);
-		if (n <= 0) {
-			n = 1;
-			ch = 0xfffd;
-		}
-		str += n;
-		len -= n;
-		unsigned slot = ch % LEN(advances);
-		if (!pixels && advances[slot].valid && advances[slot].character == ch) {
-			x += advances[slot].width;
+	bool painted = false;
+	while (len) {
+		struct glyph temporary;
+		const struct glyph *glyph = load_glyph(next_character(&str, &len), true, &temporary);
+		if (!glyph)
 			continue;
-		}
-		if (FT_Load_Char(face, ch, pixels ? FT_LOAD_RENDER : FT_LOAD_DEFAULT))
-			continue;
-		FT_GlyphSlot glyph = face->glyph;
-		int advance = glyph->advance.x >> 6;
-		if (!pixels) {
-			advances[slot].character = ch;
-			advances[slot].width = advance;
-			advances[slot].valid = true;
-			x += advance;
-			continue;
-		}
-		FT_Bitmap *b = &glyph->bitmap;
-		bool mono = b->pixel_mode == FT_PIXEL_MODE_MONO;
-		if (mono || b->pixel_mode == FT_PIXEL_MODE_GRAY) {
+		/* A trailing combining mark can have ink left of the pen and no advance. */
+		if (x >= right && glyph->advance)
+			break;
+		const FT_Bitmap *b = &glyph->bitmap;
+		if (b->buffer) {
+			bool mono = b->pixel_mode == FT_PIXEL_MODE_MONO;
 			const unsigned char *top = b->buffer;
-			if (b->pitch < 0 && b->rows)
+			if (b->pitch < 0)
 				top -= (ptrdiff_t)(b->rows - 1) * b->pitch;
 			for (unsigned i = 0; i < b->rows; ++i) {
-				int y = baseline - glyph->bitmap_top + (int)i;
+				int y = baseline - glyph->top + (int)i;
 				if (y < 1 || y >= cfg.height - 1)
 					continue;
 				const unsigned char *row = top + (ptrdiff_t)i * b->pitch;
 				for (unsigned j = 0; j < b->width; ++j) {
-					int p = x + glyph->bitmap_left + (int)j;
-					if (p >= left && p < right) {
-						uint32_t *dst = pixels + y * stride + p;
-						unsigned alpha = mono ? 255u * ((row[j / 8] >> (7 - j % 8)) & 1u) : row[j];
-					if (alpha)
-						*dst = blend(*dst, fg, alpha);
-					}
+					int p = x + glyph->left + (int)j;
+					if (p < left || p >= right)
+						continue;
+					unsigned alpha = mono ? 255u * ((row[j / 8] >> (7 - j % 8)) & 1u) : row[j];
+					if (!alpha)
+						continue;
+					if (!pixels)
+						return true;
+					uint32_t *dst = pixels + y * stride + p;
+					*dst = blend(*dst, fg, alpha);
+					painted = true;
 				}
 			}
 		}
-		x += advance;
+		x += glyph->advance;
 	}
-	return x - left;
+	return painted;
 }
 
 struct item {
 	struct hit hit;
 	const char *label;
 	int pad, gap;
-	bool active;
+	bool active, shortened;
 };
 
 struct row {
@@ -167,8 +249,11 @@ fit_status(struct row *r, int width)
 		int excess = r->width - width;
 		if (excess <= 0)
 			return;
-		if (excess < it->hit.width) {
-			it->hit.width -= excess;
+		int remaining = it->hit.width - excess;
+		if (remaining > 2 * it->pad &&
+		    paint_text(it->label, NULL, 0, it->pad, 0, remaining - it->pad, 0)) {
+			it->hit.width = remaining;
+			it->shortened = true;
 			r->width = width;
 			return;
 		}
@@ -217,9 +302,13 @@ add(struct row *r, enum module mod, const char *label, uint32_t id, bool active)
 	if ((!graphic && (!label || !*label)) || r->count == MaxItems)
 		return;
 	int pad = mod == Spaces ? cfg.space_padding : cfg.padding;
-	int w = (graphic ? icon(NULL, 0, 0, 0) : text(label, NULL, 0, 0, 65536, 0)) + pad * 2;
+	int w = (graphic ? icon(NULL, 0, 0, 0) : text_width(label)) + pad * 2;
+	if (w <= 0)
+		return;
 	int gap = r->count && r->items[r->count - 1].hit.module != mod ? cfg.spacing : 0;
-	r->items[r->count++] = (struct item){ { 0, w, mod, id }, label, pad, gap, active };
+	r->items[r->count++] = (struct item){
+		.hit = { 0, w, mod, id }, .label = label, .pad = pad, .gap = gap, .active = active,
+	};
 	r->width += gap + w;
 }
 
@@ -237,11 +326,12 @@ build_row(struct row *r, enum zone zone, struct output *out, const char *columns
 			wl_list_for_each(s, &spaces, link) {
 				if (!remaining)
 					break;
-				if (out && out->group && s->group == out->group && !s->hidden && *s->name) {
-					const char *label = s->active ? cfg.workspace_active : cfg.workspace_inactive;
+				const struct space_state *state = &s->current;
+				if (out && out->group && state->group == out->group && !state->hidden && *state->name) {
+					const char *label = state->active ? cfg.workspace_active : cfg.workspace_inactive;
 					if (label && !*label)
 						continue;
-					add(r, m, label ? label : s->name, s->id, s->active);
+					add(r, m, label ? label : state->name, s->id, state->active);
 					--remaining;
 				}
 			}
@@ -300,7 +390,8 @@ paint(struct bar *bar, uint32_t *pixels, struct row *r, int start, int end)
 		if (m == Menu && cfg.menu_icon)
 			icon(pixels, bar->width, x + it->pad, stop);
 		else
-			text(it->label, pixels, bar->width, x + it->pad, stop, fg);
+			paint_text(it->label, pixels, bar->width, x + it->pad, x,
+			           it->shortened ? stop - it->pad : stop, fg);
 		x = stop;
 	}
 }

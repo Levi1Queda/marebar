@@ -18,8 +18,8 @@ int
 main(void)
 {
 	struct output out = { .group = (void *)&out };
-	struct space a = { .group = out.group, .name = "first", .id = 1, .active = true };
-	struct space b = { .group = out.group, .name = "second", .id = 2 };
+	struct space a = { .current = { .group = out.group, .name = "first", .active = true }, .id = 1 };
+	struct space b = { .current = { .group = out.group, .name = "second" }, .id = 2 };
 	wl_list_insert(&spaces, &a.link);
 	wl_list_insert(&a.link, &b.link);
 	struct bar bar = { .output = &out, .pointer = -1, .width = 640 };
@@ -37,6 +37,10 @@ main(void)
 	bar.width = clock_width;
 	draw(&bar, pixels);
 	assert(bar.count == 1 && bar.hits[0].module == Clock && bar.hits[0].width == clock_width);
+	bar.width += cfg.spacing + 5;
+	draw(&bar, pixels);
+	assert(bar.count == 1 && bar.hits[0].module == Clock && bar.hits[0].width == clock_width);
+	assert(bar.hits[0].x + clock_width == bar.width);
 	layout[Left][0] = Spaces;
 	layout[Center][0] = Status;
 	layout[Center][1] = Modules;

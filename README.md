@@ -61,8 +61,8 @@ others, try
     --muted 89a6bf --selected ffffff --hover 294157
 ```
 
-Append `--check` to validate the layout, colors and numeric options without
-connecting to Wayland. It does not load fonts or run click commands.
+Append `--check` to validate the layout, colors, clock formats and numeric
+options without connecting to Wayland. It does not load fonts or run click commands.
 
 The first build copies [config.def.h](config.def.h) to `config.h`. Edit
 `struct config cfg` there, run `make` and restart the bar. Your local copy
@@ -156,6 +156,7 @@ in C and as six hex digits on the command line.
 
 `-T` changes the first format and `--alt-time` changes the second.
 Either sets a one-second refresh unless you supply `--tick` (1 to 60 seconds).
+Both formats must be nonempty. Day and month names follow the time locale.
 For a clock that switches to the date on click and wakes once a minute, use
 
 ```sh
@@ -203,7 +204,8 @@ across the bar.
 - Send `SIGUSR1` to the bar to toggle visibility and free or restore reserved
   space. Send `SIGHUP` to refresh network and battery readings.
 - `MARE_COLUMNS` names a FIFO carrying `index total` pairs, one per line.
-  The bar retries when the FIFO is missing or its writer disconnects.
+  The bar reconnects when the FIFO is recreated and retries if it is missing
+  or its writer disconnects.
   All outputs show the same counter. Scroll events send `SIGUSR1` or
   `SIGUSR2` to the process identified by `MARE_PID`.
 

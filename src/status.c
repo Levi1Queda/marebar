@@ -74,35 +74,37 @@ enabled(enum module module)
 	return false;
 }
 
-static bool
-line(struct stream *s, enum source source)
+struct line_update {
+	char text[LineSize];
+	int current, total;
+	bool ready;
+};
+
+static void
+line(struct stream *s, enum source source, struct line_update *update)
 {
 	bool overflow = s->overflow;
-	s->line[s->used] = 0;
+	size_t length = s->used;
+	s->line[length] = 0;
 	s->used = 0;
 	s->overflow = false;
 	if (source == ColumnsPipe) {
 		if (overflow)
-			return false;
+			return;
 		char *end;
 		errno = 0;
 		long index = strtol(s->line, &end, 10);
 		if (errno == ERANGE || end == s->line || *end != ' ')
-			return false;
+			return;
 		char *start = end + 1;
 		long total = strtol(start, &end, 10);
 		if (errno == ERANGE || end == start || *end || index < 0 || index > total || total > INT_MAX)
-			return false;
-		if (index == status.current && total == status.total)
-			return false;
-		status.current = index;
-		status.total = total;
-	} else {
-		if (!strcmp(status.text, s->line))
-			return false;
-		strcpy(status.text, s->line);
-	}
-	return true;
+			return;
+		update->current = index;
+		update->total = total;
+	} else
+		memcpy(update->text, s->line, length + 1);
+	update->ready = true;
 }
 
 /* One bounded read per poll cycle, including when a producer floods stdin. */
@@ -111,22 +113,21 @@ read_stream(struct stream *s, enum source source)
 {
 	char buf[4096];
 	ssize_t n = read(s->fd, buf, sizeof buf);
-	bool changed = false;
 	if (n < 0 && (errno == EAGAIN || errno == EINTR))
 		return false;
+	struct line_update update;
+	update.ready = false;
 	if (n <= 0) {
 		close(s->fd);
 		s->fd = -1;
-		if (source == ColumnsPipe) {
-			s->used = 0;
-			s->overflow = false;
-			return false;
-		}
-		return s->used && line(s, source);
+		if (source == Input && s->used)
+			line(s, source, &update);
+		s->used = 0;
+		s->overflow = false;
 	}
 	for (ssize_t i = 0; i < n; ++i) {
 		if (buf[i] == '\n')
-			changed |= line(s, source);
+			line(s, source, &update);
 		else if ((unsigned char)buf[i] >= ' ') {
 			if (s->used < sizeof s->line - 1)
 				s->line[s->used++] = buf[i];
@@ -134,7 +135,19 @@ read_stream(struct stream *s, enum source source)
 				s->overflow = true;
 		}
 	}
-	return changed;
+	if (!update.ready)
+		return false;
+	if (source == ColumnsPipe) {
+		if (status.current == update.current && status.total == update.total)
+			return false;
+		status.current = update.current;
+		status.total = update.total;
+	} else {
+		if (!strcmp(status.text, update.text))
+			return false;
+		strcpy(status.text, update.text);
+	}
+	return true;
 }
 
 bool
@@ -142,9 +155,12 @@ update_clock(time_t now)
 {
 	struct tm tm;
 	char text[sizeof status.clock];
-	if (!enabled(Clock) || !localtime_r(&now, &tm) ||
-	    !strftime(text, sizeof text, cfg.clock[status.date], &tm) ||
-	    !strcmp(status.clock, text))
+	if (!enabled(Clock) || !localtime_r(&now, &tm))
+		return false;
+	if (!strftime(text, sizeof text, cfg.clock[status.date], &tm) &&
+	    !strftime(text, sizeof text, "%H:%M", &tm))
+		return false;
+	if (!strcmp(status.clock, text))
 		return false;
 	strcpy(status.clock, text);
 	return true;

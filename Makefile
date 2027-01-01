@@ -1,4 +1,4 @@
-VERSION = 1.0.0
+VERSION = 1.0.1
 PREFIX = /usr/local
 CC = cc
 CFLAGS = -O2 -std=c11 -Wall -Wextra -Wpedantic
@@ -62,6 +62,7 @@ check: build/marebar build/test-draw build/test-status
 	! ./build/marebar --check --hover fff
 	! ./build/marebar --check --tick 0
 	! ./build/marebar --check --interval 86401
+	! ./build/marebar --check --alt-time ''
 	! ./build/marebar --check -C -H 16 --underline 13
 	test "$$(./build/marebar -v)" = "marebar $(VERSION)"
 	./build/marebar -h

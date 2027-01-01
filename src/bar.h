@@ -12,7 +12,7 @@
 #define LEN(a) (sizeof(a) / sizeof((a)[0]))
 enum module { Menu, Spaces, Columns, Status, Network, Battery, Clock, Modules };
 enum zone { Left, Center, Right, Zones };
-enum { MaxItems = 64, LineSize = 1024 };
+enum { MaxItems = 64, LineSize = 1024, MaxBarWidth = 65536 };
 
 struct config {
 	const char *font, *title, *layout[Zones], *clock[2];
@@ -38,20 +38,28 @@ struct stream {
 	bool overflow;
 };
 
+struct group;
+
 struct output {
 	struct wl_list link;
 	struct wl_output *object;
-	struct ext_workspace_group_handle_v1 *group;
+	struct group *group, *pending_group;
 	uint32_t name;
+	int mode_width, mode_height, scale, logical_width;
+	bool rotated;
+};
+
+struct space_state {
+	struct group *group;
+	char name[64];
+	bool active, hidden, can_activate;
 };
 
 struct space {
 	struct wl_list link;
 	struct ext_workspace_handle_v1 *handle;
-	struct ext_workspace_group_handle_v1 *group;
-	char name[64];
+	struct space_state current, pending;
 	uint32_t id;
-	bool active, hidden, can_activate;
 };
 
 struct hit {
@@ -77,7 +85,7 @@ struct bar {
 	struct buffer buffers[2];
 	uint32_t name;
 	int width, pointer, count;
-	bool dirty, closed;
+	bool dirty, closed, width_from_output, input_set;
 	struct hit hits[MaxItems];
 };
 
